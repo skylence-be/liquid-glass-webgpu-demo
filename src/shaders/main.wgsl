@@ -294,6 +294,7 @@ fn getTextureDispersion(
 @fragment
 fn main(@builtin(position) fragCoord: vec4f, @location(0) uv: vec2f) -> @location(0) vec4f {
     let u_resolution1x = globals.resolution / globals.dpr;
+    // Use fragCoord directly (Y-down coordinates, matching mouseSpring)
     let pixelCoord = fragCoord.xy;
 
     // center of shape 1

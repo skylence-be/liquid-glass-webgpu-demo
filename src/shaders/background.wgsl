@@ -124,6 +124,7 @@ fn main(@builtin(position) fragCoord: vec4f, @location(0) uv: vec2f) -> @locatio
     let u_resolution1x = globals.resolution / globals.dpr;
     var bgColor = vec3f(1.0);
 
+    // Use fragCoord directly (Y-down) - the texture will be sampled with matching UV coords
     let pixelCoord = fragCoord.xy;
 
     if (bg.bgType <= 0) {
@@ -150,10 +151,12 @@ fn main(@builtin(position) fragCoord: vec4f, @location(0) uv: vec2f) -> @locatio
     }
 
     // draw shadow
+    // Shadow offset (positive Y = down in Y-down coordinates)
+    let shadowOffset = vec2f(bg.shadowPosition.x * globals.dpr, bg.shadowPosition.y * globals.dpr);
     // center of shape 1
-    let p1 = (vec2f(0.0) - globals.resolution * 0.5 + vec2f(bg.shadowPosition.x * globals.dpr, bg.shadowPosition.y * globals.dpr)) / globals.resolution.y;
+    let p1 = (vec2f(0.0) - globals.resolution * 0.5 + shadowOffset) / globals.resolution.y;
     // center of shape 2
-    let p2 = (vec2f(0.0) - globals.mouseSpring + vec2f(bg.shadowPosition.x * globals.dpr, bg.shadowPosition.y * globals.dpr)) / globals.resolution.y;
+    let p2 = (vec2f(0.0) - globals.mouseSpring + shadowOffset) / globals.resolution.y;
     // merged shape
     let merged = mainSDF(p1, p2, pixelCoord);
 

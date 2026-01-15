@@ -27,6 +27,19 @@ const BLUR_UNIFORMS_SIZE = 16;
 const MAIN_UNIFORMS_SIZE = 80;
 const MAX_BLUR_RADIUS = 200;
 
+// Background options
+const BACKGROUNDS = [
+  { label: 'Chessboard', value: 0, url: null },
+  { label: 'Bars', value: 1, url: null },
+  { label: 'Half', value: 2, url: null },
+  { label: 'Buildings', value: 3, url: '/backgrounds/bg-buildings.png' },
+  { label: 'Tahoe Dark', value: 4, url: '/backgrounds/bg-tahoe-dark.webp' },
+  { label: 'Tahoe Light', value: 5, url: '/backgrounds/bg-tahoe-light.webp' },
+  { label: 'Text', value: 6, url: '/backgrounds/bg-text.jpg' },
+  { label: 'Tim Cook', value: 7, url: '/backgrounds/bg-timcook.png' },
+  { label: 'Grid', value: 8, url: '/backgrounds/bg-grid.png' },
+];
+
 function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [gpuSupported, setGpuSupported] = useState<boolean | null>(null);
@@ -42,6 +55,11 @@ function App() {
 
   // Leva controls
   const [controls] = useControls(() => ({
+    bgType: {
+      label: 'Background',
+      value: 0,
+      options: BACKGROUNDS.reduce((acc, bg) => ({ ...acc, [bg.label]: bg.value }), {}),
+    },
     refThickness: { label: 'Ref Thickness', min: 1, max: 80, step: 0.01, value: 20 },
     refFactor: { label: 'Ref Factor', min: 1, max: 4, step: 0.01, value: 1.4 },
     refDispersion: { label: 'Dispersion', min: 0, max: 50, step: 0.01, value: 7 },
@@ -92,6 +110,10 @@ function App() {
     blurWeightsBuffer: StorageBuffer | null;
     placeholderTexture: GPUTexture | null;
     textureLoader: TextureLoader | null;
+    bgTexture: GPUTexture | null;
+    bgTextureRatio: number;
+    bgTextureReady: boolean;
+    currentBgType: number;
   }>({
     ctx: null,
     renderer: null,
@@ -137,9 +159,41 @@ function App() {
     blurWeightsBuffer: null,
     placeholderTexture: null,
     textureLoader: null,
+    bgTexture: null,
+    bgTextureRatio: 1,
+    bgTextureReady: false,
+    currentBgType: -1,
   });
 
   stateRef.current.controls = controls;
+
+  // Load background texture when bgType changes
+  useEffect(() => {
+    const bgInfo = BACKGROUNDS.find(bg => bg.value === controls.bgType);
+    if (!bgInfo || !bgInfo.url || !stateRef.current.textureLoader || !stateRef.current.ctx) {
+      stateRef.current.bgTextureReady = false;
+      stateRef.current.currentBgType = controls.bgType;
+      return;
+    }
+
+    if (stateRef.current.currentBgType === controls.bgType && stateRef.current.bgTextureReady) {
+      return; // Already loaded
+    }
+
+    stateRef.current.bgTextureReady = false;
+    stateRef.current.currentBgType = controls.bgType;
+
+    stateRef.current.textureLoader.loadFromURL(bgInfo.url).then(({ texture, ratio }) => {
+      if (stateRef.current.bgTexture) {
+        stateRef.current.bgTexture.destroy();
+      }
+      stateRef.current.bgTexture = texture;
+      stateRef.current.bgTextureRatio = ratio;
+      stateRef.current.bgTextureReady = true;
+    }).catch(err => {
+      console.error('Failed to load background texture:', err);
+    });
+  }, [controls.bgType]);
   stateRef.current.blurWeights = computeGaussianKernelByRadius(controls.blurRadius);
 
   const centerizeCanvas = useCallback(() => {
@@ -253,6 +307,7 @@ function App() {
         // Pointer move handler
         const onPointerMove = (e: PointerEvent) => {
           const rect = canvas.getBoundingClientRect();
+          // Use Y-down coordinates (0 at top) to match WebGPU's fragCoord
           stateRef.current.canvasPointerPos = {
             x: (e.clientX - rect.left) * canvasInfo.dpr,
             y: (e.clientY - rect.top) * canvasInfo.dpr,
@@ -308,9 +363,9 @@ function App() {
           // Update background uniforms
           const bgData = new ArrayBuffer(BG_UNIFORMS_SIZE);
           const bgView = new DataView(bgData);
-          bgView.setInt32(0, 0, true); // bgType (chessboard)
-          bgView.setInt32(4, 0, true); // bgTextureReady
-          bgView.setFloat32(8, 1.0, true); // bgTextureRatio
+          bgView.setInt32(0, ctrls.bgType, true); // bgType
+          bgView.setInt32(4, stateRef.current.bgTextureReady ? 1 : 0, true); // bgTextureReady
+          bgView.setFloat32(8, stateRef.current.bgTextureRatio, true); // bgTextureRatio
           bgView.setFloat32(12, ctrls.shadowExpand, true);
           bgView.setFloat32(16, ctrls.shadowFactor / 100, true);
           // padding at 20
@@ -363,12 +418,17 @@ function App() {
           const hBlurPass = renderer.getPass('hBlurPass')!;
           const mainPass = renderer.getPass('mainPass')!;
 
+          // Use loaded bg texture if available, otherwise use placeholder
+          const bgTextureToUse = stateRef.current.bgTextureReady && stateRef.current.bgTexture
+            ? stateRef.current.bgTexture
+            : placeholderTexture;
+
           const bgBindGroup = ctx.device.createBindGroup({
             layout: bgPass.bindGroupLayout,
             entries: [
               { binding: 0, resource: { buffer: globalUniformBuffer.buffer } },
               { binding: 1, resource: { buffer: bgUniformBuffer.buffer } },
-              { binding: 2, resource: placeholderTexture.createView() },
+              { binding: 2, resource: bgTextureToUse.createView() },
               { binding: 3, resource: sampler },
             ],
           });
